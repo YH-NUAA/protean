@@ -147,8 +147,10 @@ class BaseDatabaseModel(Element, OptionsMixin):
         otherwise. The link of a parent's annotated field with no ``via`` is
         keyed ``<parent>_id``, whatever the parent's identifier is called. A
         ``Reference`` that holds more than one link keys each by the link's own
-        name. A ``via`` link that the child declares as a field is keyed by
-        that field's name. ``_version`` has no entry.
+        name. A ``via`` link that Protean adds to the child is keyed by its own
+        name when another attribute of the child has the default name. A
+        ``via`` link that the child declares as a field is keyed by that
+        field's name. ``_version`` has no entry.
         Each value is the rename the model declares in its adapter's form,
         else the field's ``referenced_as``, else the attribute name. The
         method opens no connection.
