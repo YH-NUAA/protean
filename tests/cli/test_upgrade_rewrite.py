@@ -570,6 +570,95 @@ class TestBaseImportInItsOwnGroup:
             assert any(element.endswith(name) for element in elements), name
 
 
+class TestImportSpacing:
+    """A deleted or added import keeps the blank-line spacing around it (#3212)."""
+
+    @pytest.fixture
+    def app(self, tmp_path):
+        return _tree("import_spacing", tmp_path) / "app"
+
+    @pytest.mark.parametrize(
+        "module, expected",
+        [
+            (
+                "orders.py",
+                (
+                    '"""Doc."""\n'
+                    "\n"
+                    "import datetime\n"
+                    "\n"
+                    "from protean import Aggregate, Domain\n"
+                    "\n"
+                    "\n"
+                    "class Order(Aggregate):\n"
+                    "    placed_at: datetime.datetime | None = None\n"
+                    "    name: str | None = None\n"
+                ),
+            ),
+            (
+                "tight.py",
+                (
+                    '"""Doc."""\n'
+                    "import datetime\n"
+                    "\n"
+                    "from protean import Aggregate, Domain\n"
+                    "\n"
+                    "\n"
+                    "class Order(Aggregate):\n"
+                    "    placed_at: datetime.datetime | None = None\n"
+                    "    name: str | None = None\n"
+                ),
+            ),
+            (
+                "deleted_fields.py",
+                (
+                    "from protean import Aggregate\n"
+                    "\n"
+                    "\n"
+                    "class Order(Aggregate):\n"
+                    "    name: str | None = None\n"
+                ),
+            ),
+            (
+                "groups.py",
+                (
+                    "import os\n"
+                    "\n"
+                    "from protean import Aggregate, Domain\n"
+                    "\n"
+                    "\n"
+                    "class Order(Aggregate):\n"
+                    "    name: str | None = None\n"
+                ),
+            ),
+            (
+                "datetime_only.py",
+                (
+                    '"""Doc."""\n'
+                    "\n"
+                    "import datetime\n"
+                    "\n"
+                    "\n"
+                    "class Order:\n"
+                    "    placed_at: datetime.datetime | None = None\n"
+                ),
+            ),
+        ],
+        ids=[
+            "standard import added",
+            "no blank line above the old import",
+            "deleted fields import",
+            "blank line between import groups stays",
+            "standard import replaces the only import",
+        ],
+    )
+    def test_rewritten_text(self, app, module, expected):
+        result = _upgrade(app / module)
+
+        assert result.exit_code == 0, result.output
+        assert (app / module).read_text() == expected
+
+
 class TestKeepLinesBeforeInsertions:
     TEXT = "import os\n\nfrom protean.core.upcaster import BaseUpcaster\n"
     NEW = "from protean import Upcaster\n"

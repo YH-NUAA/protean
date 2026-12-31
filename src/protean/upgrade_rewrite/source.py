@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import ast
 import io
+import itertools
 import re
 import tokenize
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -235,6 +237,128 @@ class SourceFile:
             kept.append(edit)
         return kept
 
+    def trim_import_blank_lines(self, edits: list[Edit]) -> list[Edit]:
+        """Return ``edits`` with the blank lines around deleted imports tidied.
+
+        The blank lines between deleted imports go with them. A run of deleted
+        imports that another import replaces keeps the blank lines around it.
+        Otherwise the run keeps one blank line between the import groups around
+        it, and the blank lines before code stay; a run that opens the file
+        leaves no blank line above what follows.
+        """
+        imports = [
+            statement
+            for statement in self.tree.body
+            if isinstance(statement, (ast.Import, ast.ImportFrom))
+        ]
+        deleted = [
+            statement
+            for statement in imports
+            if self._is_deleted_import(statement, edits)
+        ]
+        if not deleted:
+            return edits
+        runs: list[list[ast.stmt]] = []
+        for statement in deleted:
+            if runs and self._only_blank_between(runs[-1][-1], statement):
+                runs[-1].append(statement)
+            else:
+                runs.append([statement])
+        total = len(self._lines)
+        removed: set[int] = set()
+        for run in runs:
+            head, tail = run[0], run[-1]
+            for before, after in itertools.pairwise(run):
+                end = before.end_lineno or before.lineno
+                removed.update(range(end + 1, after.lineno))
+            above_start = head.lineno
+            while above_start > 1 and not self.line(above_start - 1).strip():
+                above_start -= 1
+            above = set(range(above_start, head.lineno))
+            last_line = tail.end_lineno or tail.lineno
+            below_end = last_line
+            while below_end < total and not self.line(below_end + 1).strip():
+                below_end += 1
+            below = set(range(last_line + 1, below_end + 1))
+            replaced = any(
+                edit.start == edit.end == self.line_start(statement.lineno)
+                and edit.text
+                for statement in run
+                for edit in edits
+            )
+            if replaced:
+                continue
+            if above_start == 1:
+                removed.update(below)
+            elif below:
+                removed.update(above)
+        adjusted = self._trim_import_insertions(edits, deleted, removed)
+        covered = [edit for edit in adjusted if edit.start < edit.end]
+        lines = sorted(
+            lineno
+            for lineno in removed
+            if not any(
+                edit.start <= self.line_start(lineno)
+                and self.line_start(lineno + 1) <= edit.end
+                for edit in covered
+            )
+        )
+        for first, last in _consecutive_lines(lines):
+            adjusted.append(Edit(self.line_start(first), self.line_start(last + 1), ""))
+        return adjusted
+
+    def _is_deleted_import(self, statement: ast.stmt, edits: list[Edit]) -> bool:
+        start = self.line_start(statement.lineno)
+        end = self.line_start((statement.end_lineno or statement.lineno) + 1)
+        return any(
+            edit.start == start and edit.end == end and not edit.text for edit in edits
+        )
+
+    def _only_blank_between(self, before: ast.stmt, after: ast.stmt) -> bool:
+        end = before.end_lineno or before.lineno
+        return all(
+            not self.line(lineno).strip() for lineno in range(end + 1, after.lineno)
+        )
+
+    def _trim_import_insertions(
+        self, edits: list[Edit], deleted: Sequence[ast.stmt], removed: set[int]
+    ) -> list[Edit]:
+        starts = {
+            self.line_start(statement.lineno): statement.end_lineno or statement.lineno
+            for statement in deleted
+        }
+        deleted_lines: set[int] = set()
+        for edit in edits:
+            if edit.text or edit.start >= edit.end:
+                continue
+            first = self.lineno_of(edit.start)
+            last = self.lineno_of(edit.end - 1)
+            if edit.start == self.line_start(first) and edit.end == self.line_start(
+                last + 1
+            ):
+                deleted_lines.update(range(first, last + 1))
+        adjusted: list[Edit] = []
+        for edit in edits:
+            end = starts.get(edit.start)
+            if (
+                end is not None
+                and edit.start == edit.end
+                and edit.text.endswith(self.newline * 2)
+                and self._has_kept_blank_after(end, removed, deleted_lines)
+            ):
+                edit = Edit(edit.start, edit.end, edit.text[: -len(self.newline)])
+            adjusted.append(edit)
+        return adjusted
+
+    def _has_kept_blank_after(
+        self, lineno: int, removed: set[int], deleted_lines: set[int]
+    ) -> bool:
+        for following in range(lineno + 1, len(self._lines) + 1):
+            if following in removed or following in deleted_lines:
+                continue
+            return not self.line(following).strip()
+        return False
+
     def statement_lines(self, node: ast.stmt) -> tuple[int, int]:
         """Return the offsets of the whole lines that statement ``node`` spans."""
         return self.line_start(node.lineno), self.line_start(node.end_lineno + 1)  # type: ignore[operator]
@@ -270,6 +394,16 @@ def _first_newline(lines: list[str]) -> str:
             if line.endswith(ending):
                 return ending
     return "\n"
+
+
+def _consecutive_lines(lines: list[int]) -> list[tuple[int, int]]:
+    runs: list[tuple[int, int]] = []
+    for lineno in lines:
+        if runs and runs[-1][1] + 1 == lineno:
+            runs[-1] = (runs[-1][0], lineno)
+        else:
+            runs.append((lineno, lineno))
+    return runs
 
 
 def read_source(path: Path) -> SourceFile:

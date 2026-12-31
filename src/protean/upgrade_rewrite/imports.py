@@ -446,8 +446,10 @@ def _drop_unused(
         return Edit(*span, text)
     if not source.fills_lines(statement):
         return Edit(*span, "pass")
-    return source.delete_lines(
-        statement.lineno, statement.end_lineno or statement.lineno
+    return Edit(
+        source.line_start(statement.lineno),
+        source.line_start((statement.end_lineno or statement.lineno) + 1),
+        "",
     )
 
 
@@ -467,12 +469,6 @@ def _delete_import(source: SourceFile, statement: ast.ImportFrom) -> Edit:
         return Edit(source.start(statement), source.end(statement) + cut, "")
     if before.strip():
         return Edit(start + len(before.rstrip(" \t;")), source.end(statement), "")
-    # Removing the only import before a class must not leave a blank first line.
-    if start == 0:
-        lineno = (statement.end_lineno or statement.lineno) + 1
-        while not source.line(lineno).strip() and source.line(lineno):
-            end = source.line_start(lineno + 1)
-            lineno += 1
     return Edit(start, end, "")
 
 

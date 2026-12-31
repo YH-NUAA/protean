@@ -965,6 +965,12 @@ class _Rewriter:
             return Edit(*self._span(statement), "pass")
         self.deleted.add(statement)
         end_lineno = statement.end_lineno or statement.lineno
+        if isinstance(statement, (ast.Import, ast.ImportFrom)):
+            return Edit(
+                self.source.line_start(statement.lineno),
+                self.source.line_start(end_lineno + 1),
+                "",
+            )
         return self.source.delete_lines(statement.lineno, end_lineno)
 
     def _last_left(self, statement: ast.stmt) -> bool:
